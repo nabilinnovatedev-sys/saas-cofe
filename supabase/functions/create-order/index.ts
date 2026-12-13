@@ -64,13 +64,15 @@ Deno.serve(async (req) => {
       data?.idempotent ? 200 : 201,
     );
   } catch (error) {
+    const requestId = crypto.randomUUID();
     console.error(
       JSON.stringify({
         function: "create-order",
         result: "error",
+        request_id: requestId,
         message: (error as Error).message,
       }),
     );
-    return json({ error: "ORDER_CREATION_FAILED" }, 500);
+    return json({ error: "ORDER_CREATION_FAILED", request_id: requestId }, 500);
   }
 });

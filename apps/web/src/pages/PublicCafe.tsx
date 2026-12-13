@@ -29,6 +29,16 @@ type OrderResult = {
   status: string;
 };
 const clamp = (n: number) => Math.max(1, Math.min(20, n));
+const orderErrorMessages: Readonly<Record<string, string>> = {
+  CAFE_UNAVAILABLE: "Ce café est temporairement indisponible. Votre panier est conservé.",
+  INVALID_CART: "Vérifiez le panier. Une commande peut contenir jusqu’à 30 produits différents.",
+  INVALID_QUANTITY: "Choisissez entre 1 et 20 unités par produit.",
+  INVALID_NOTE: "Limitez chaque note de produit à 200 caractères.",
+  INVALID_PHONE: "Vérifiez votre numéro de téléphone pour la livraison.",
+  INVALID_TABLE: "Scannez à nouveau le QR de votre table pour commander.",
+  LOCATION_REQUIRED: "Actualisez votre position pour la livraison.",
+  RATE_LIMITED: "Trop de tentatives. Patientez quelques minutes avant de réessayer. Votre panier est conservé.",
+};
 
 export function PublicCafe() {
   const { slug } = useParams();
@@ -220,12 +230,12 @@ export function PublicCafe() {
     if (!cart.length) return;
     setSending(true);
     setSubmitError("");
-    let key = sessionStorage.getItem(`idem:${slug}`);
-    if (!key) {
-      key = crypto.randomUUID();
-      sessionStorage.setItem(`idem:${slug}`, key);
-    }
     try {
+      let key = sessionStorage.getItem(`idem:${slug}`);
+      if (!key) {
+        key = crypto.randomUUID();
+        sessionStorage.setItem(`idem:${slug}`, key);
+      }
       const r = await invoke<OrderResult>("create-order", {
         slug,
         tableToken,
@@ -245,20 +255,34 @@ export function PublicCafe() {
       sessionStorage.removeItem(`idem:${slug}`);
       location.href = `/suivi/${encodeURIComponent(r.tracking_token)}`;
     } catch (e) {
-      const raw = (e as Error).message;
-      if (raw.includes('DELIVERY_DISABLED')) {
+      let payload: {
+        error?: string;
+        changes?: {
+          productId: string;
+          reason: "UNAVAILABLE" | "PRICE_CHANGED";
+          oldPriceMinor?: number;
+          newPriceMinor?: number;
+        }[];
+        request_id?: string;
+      } | undefined;
+      try {
+        payload = JSON.parse((e as Error).message);
+      } catch {
+        // Network and browser errors have no server payload.
+      }
+      const code = payload?.error;
+      if (code === 'DELIVERY_DISABLED') {
         setMenu(m => m ? { ...m, cafe: { ...m.cafe, delivery_enabled: false } } : m);
         setSubmitError('Ce café a désactivé la livraison.');
-        setSending(false); return;
+        return;
       }
-      if (raw.includes("CART_CHANGED")) {
+      if (code === "CART_CHANGED") {
         try {
-          const payload = JSON.parse(raw);
-          const changes = payload.changes || [];
+          const changes = payload?.changes || [];
           setCart((lines) =>
             lines.map((line) => {
               const change = changes.find(
-                (value: any) => value.productId === line.product.id,
+                (value) => value.productId === line.product.id,
               );
               if (!change) return line;
               return {
@@ -271,12 +295,11 @@ export function PublicCafe() {
               };
             }),
           );
-          const priceChanges = changes
-            .filter((value: any) => value.reason === "PRICE_CHANGED")
-            .map(
-              (value: any) =>
-                `${formatMoney(value.oldPriceMinor, menu.cafe.currency)} → ${formatMoney(value.newPriceMinor, menu.cafe.currency)}`,
-            );
+          const priceChanges = changes.flatMap(({ reason, oldPriceMinor, newPriceMinor }) =>
+            reason === "PRICE_CHANGED" && oldPriceMinor !== undefined && newPriceMinor !== undefined
+              ? [`${formatMoney(oldPriceMinor, menu.cafe.currency)} → ${formatMoney(newPriceMinor, menu.cafe.currency)}`]
+              : [],
+          );
           setSubmitError(
             `Votre panier a changé${priceChanges.length ? ` (${priceChanges.join(", ")})` : ""}. Retirez les produits indisponibles puis confirmez à nouveau.`,
           );
@@ -285,12 +308,18 @@ export function PublicCafe() {
             "Le prix ou la disponibilité d’un produit a changé. Vérifiez le panier.",
           );
         }
-      } else {
-        setSubmitError(
-          "Impossible d’envoyer la commande. Votre panier est conservé; réessayez.",
-        );
+        await load();
+        return;
       }
-      await load();
+      const reference = payload?.request_id;
+      const fallback = "Impossible d’envoyer la commande. Votre panier est conservé. Réessayez.";
+      setSubmitError(
+        typeof code === "string" && Object.hasOwn(orderErrorMessages, code)
+          ? orderErrorMessages[code]
+          : typeof reference === "string" && /^[a-f0-9-]{36}$/.test(reference)
+            ? `${fallback} Référence ${reference}.`
+            : fallback,
+      );
     } finally {
       setSending(false);
     }
