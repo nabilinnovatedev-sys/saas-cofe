@@ -21,6 +21,7 @@ import {
 } from "@cafe/domain";
 import { invoke, supabase } from "../lib/supabase";
 import { MenuCatalog } from "../components/MenuCatalog";
+import { deliveryTotals } from '../lib/delivery-fee';
 
 type OrderResult = {
   order_id: string;
@@ -81,7 +82,7 @@ export function PublicCafe() {
           supabase
             .from("cafes")
             .select(
-              "id,name,slug,currency,contact_phone,contact_address,status,delivery_enabled",
+              "id,name,slug,currency,contact_phone,contact_address,status,delivery_enabled,delivery_fee_minor",
             )
             .eq("id", previewCafeId)
             .eq("slug", slug)
@@ -152,6 +153,7 @@ export function PublicCafe() {
             contact_phone: cafe.contact_phone,
             contact_address: cafe.contact_address,
             delivery_enabled: cafe.delivery_enabled,
+            delivery_fee_minor: cafe.delivery_fee_minor,
           },
           categories: (categoriesResult.data || []).map((category) => ({
             id: category.id,
@@ -185,7 +187,8 @@ export function PublicCafe() {
     load();
   }, [slug, tableToken, previewCafeId]);
   const count = cart.reduce((s, l) => s + l.quantity, 0),
-    total = cartTotal(cart),
+    subtotal = cartTotal(cart),
+    { fee: deliveryFee, total } = deliveryTotals(subtotal, fulfillment, menu?.cafe.delivery_fee_minor),
     hasUnavailable = cart.some((line) => !line.product.available);
   function add(p: any) {
     if (!p.available) return;
@@ -240,6 +243,7 @@ export function PublicCafe() {
         slug,
         tableToken,
         fulfillmentType: fulfillment,
+        expectedDeliveryFeeMinor: fulfillment === 'delivery' ? deliveryFee : undefined,
         customerPhone: fulfillment === 'delivery' ? phone : undefined,
         latitude: fulfillment === 'delivery' ? position?.latitude : undefined,
         longitude: fulfillment === 'delivery' ? position?.longitude : undefined,
@@ -257,6 +261,7 @@ export function PublicCafe() {
     } catch (e) {
       let payload: {
         error?: string;
+        delivery_fee_minor?: number;
         changes?: {
           productId: string;
           reason: "UNAVAILABLE" | "PRICE_CHANGED";
@@ -271,6 +276,14 @@ export function PublicCafe() {
         // Network and browser errors have no server payload.
       }
       const code = payload?.error;
+      if (code === 'DELIVERY_FEE_CHANGED') {
+        const fee = payload?.delivery_fee_minor;
+        if (typeof fee === "number" && Number.isSafeInteger(fee) && fee >= 0) {
+          setMenu(current => current ? { ...current, cafe: { ...current.cafe, delivery_fee_minor: fee } } : current);
+        }
+        setSubmitError('Le prix de livraison a changé. Vérifiez le nouveau total, puis confirmez à nouveau.');
+        return;
+      }
       if (code === 'DELIVERY_DISABLED') {
         setMenu(m => m ? { ...m, cafe: { ...m.cafe, delivery_enabled: false } } : m);
         setSubmitError('Ce café a désactivé la livraison.');
@@ -348,7 +361,7 @@ export function PublicCafe() {
         </div>
       )}
       <MenuCatalog key={menu.cafe.id} menu={menu} fullScreenIntro onAdd={isPreview ? undefined : add} />
-      {!isPreview && (menu.cafe.delivery_enabled || fulfillment === 'delivery') && <div className="delivery-banner" role="status">{menu.cafe.delivery_enabled ? 'Livraison disponible · choisissez Livraison dans votre panier.' : 'La livraison est actuellement indisponible pour ce café.'}</div>}
+      {!isPreview && (menu.cafe.delivery_enabled || fulfillment === 'delivery') && <div className="delivery-banner" role="status">{menu.cafe.delivery_enabled ? `Livraison : ${formatMoney(menu.cafe.delivery_fee_minor || 0, menu.cafe.currency)} par commande · choisissez Livraison dans votre panier.` : 'La livraison est actuellement indisponible pour ce café.'}</div>}
       {!isPreview && count > 0 && (
         <button className="cart-dock" onClick={() => setOpen(true)}>
           <ShoppingBag />
@@ -450,6 +463,10 @@ export function PublicCafe() {
               ))}
             </div>
             <footer>
+              {fulfillment === 'delivery' && <>
+                <div className="cart-total"><span>Sous-total produits</span><strong>{formatMoney(subtotal, menu.cafe.currency)}</strong></div>
+                <div className="cart-total"><span>Frais de livraison</span><strong>{formatMoney(deliveryFee, menu.cafe.currency)}</strong></div>
+              </>}
               <div className="cart-total">
                 <span>Total</span>
                 <strong>{formatMoney(total, menu.cafe.currency)}</strong>
@@ -566,6 +583,7 @@ export function Tracking() {
               <strong>{formatMoney(i.line_total_minor, order.currency)}</strong>
             </div>
           ))}
+          {order.fulfillment_type === 'delivery' && <div><span>Frais de livraison</span><strong>{formatMoney(order.delivery_fee_minor || 0, order.currency)}</strong></div>}
           <div className="total">
             <span>Total</span>
             <strong>{formatMoney(order.total_minor, order.currency)}</strong>

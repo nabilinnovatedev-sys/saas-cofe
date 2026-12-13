@@ -48,7 +48,7 @@ begin
   end loop;
   result:=public.create_public_order_internal(slug,null,items,null,gen_random_uuid(),repeat('c',64),'rate-test','delivery','0612345678',32,-9);
   if result->>'error' is distinct from 'RATE_LIMITED' then raise exception 'Delivery rate limit failed';end if;
-  if has_function_privilege('anon','public.create_public_order_internal(text,text,jsonb,text,uuid,text,text,text,text,double precision,double precision)','execute') then raise exception 'Anonymous direct RPC must be denied';end if;
+  if has_function_privilege('anon','public.create_public_order_internal(text,text,jsonb,text,uuid,text,text,text,text,double precision,double precision,bigint)','execute') then raise exception 'Anonymous direct RPC must be denied';end if;
   execute 'set local role anon';
   if exists(select 1 from public.orders o where o.id=v_order_id) then raise exception 'Anonymous RLS must hide order';end if;
   execute 'reset role';

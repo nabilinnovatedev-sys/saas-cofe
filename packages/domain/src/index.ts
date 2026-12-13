@@ -108,6 +108,7 @@ export type MenuCategory = {
 export type PublicMenu = {
   cafe: {
     delivery_enabled?: boolean;
+    delivery_fee_minor?: number;
     id: string;
     name: string;
     slug: string;

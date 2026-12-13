@@ -18,6 +18,8 @@ Deno.serve(async (req) => {
     )
       return json({ error: "INVALID_REQUEST" }, 400);
     if (fulfillment === "delivery") {
+      if (body.expectedDeliveryFeeMinor !== undefined && (!Number.isSafeInteger(body.expectedDeliveryFeeMinor) || body.expectedDeliveryFeeMinor < 0 || body.expectedDeliveryFeeMinor > 1000000))
+        return json({ error: "INVALID_DELIVERY_FEE" }, 400);
       if (typeof body.customerPhone !== "string" || !/^\+?[0-9]{8,15}$/.test(body.customerPhone.replace(/[\s().-]/g, "")))
         return json({ error: "INVALID_PHONE" }, 400);
       if (!Number.isFinite(body.latitude) || !Number.isFinite(body.longitude) || Math.abs(body.latitude) > 90 || Math.abs(body.longitude) > 180)
@@ -48,6 +50,7 @@ Deno.serve(async (req) => {
       p_customer_phone: fulfillment === "delivery" ? body.customerPhone : null,
       p_delivery_latitude: fulfillment === "delivery" ? body.latitude : null,
       p_delivery_longitude: fulfillment === "delivery" ? body.longitude : null,
+      p_expected_delivery_fee_minor: fulfillment === "delivery" ? body.expectedDeliveryFeeMinor ?? null : null,
     });
     if (error) throw error;
     if (data?.error)
@@ -55,7 +58,7 @@ Deno.serve(async (req) => {
         data,
         data.error === "RATE_LIMITED"
           ? 429
-          : data.error === "CART_CHANGED"
+          : data.error === "CART_CHANGED" || data.error === "DELIVERY_FEE_CHANGED"
             ? 409
             : 400,
       );
